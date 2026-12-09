@@ -19,7 +19,7 @@ logging:
     name: ${user.home}/.applytrack-mcp/applytrack-mcp.log
 
 
-# Padrão: DynamoDB Local do compose.yaml
+# Padrão: DynamoDB Local do compose.yaml. Para o DynamoDB da AWS, ative o perfil aws (application-aws.yaml).
 applytrack:
   dynamodb:
     endpoint: http://localhost:8000

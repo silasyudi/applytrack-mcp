@@ -69,18 +69,29 @@ marcada gera `Próxima etapa: Entrevista técnica em 2026-12-03`.
 A situação (`ACTIVE`, `OFFER`, `HIRED`, `REJECTED`, `WITHDRAWN` ou `CLOSED`) é sempre informada pelo usuário. Uma etapa
 reprovada não muda a situação.
 
+## Formatos
+
+O servidor roda na sua máquina e guarda os dados num DynamoDB, em um destes formatos:
+
+- **Local (padrão)**: DynamoDB Local num contêiner Docker. Não precisa de conta na AWS.
+- **AWS**: tabela no DynamoDB da AWS, criada com Terraform (`infra/`). Os dados ficam fora do seu computador e
+  disponíveis para automações na nuvem. Com a capacidade provisionada em 25 leituras e 25 escritas por segundo, fica
+  dentro da cota gratuita. Ativado pelo perfil `aws` do Spring.
+
 ## Requisitos
 
 - Java 25
-- Docker
 - Um cliente compatível com MCP, como Claude Desktop ou Claude Code
+- Formato local: Docker
+- Formato AWS: uma conta na AWS, a [AWS CLI](https://aws.amazon.com/cli/) e o [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 ou mais novo
 
 ## Instalação
 
 ### Pelo release (recomendado)
 
 Baixe o zip da versão mais recente em [Releases](https://github.com/silasyudi/applytrack-mcp/releases/latest) e
-extraia numa pasta fixa. Ele traz o `applytrack-mcp.jar` e o `compose.yaml`.
+extraia numa pasta fixa. Ele traz o `applytrack-mcp.jar` e o `compose.yaml`. Para o formato AWS, você também vai
+precisar da pasta `infra/` do repositório.
 
 ### Pelo código-fonte
 
@@ -97,9 +108,9 @@ na raiz do projeto.
 
 ## Configuração
 
-Os dois passos abaixo são necessários, qualquer que tenha sido a forma de instalação.
+Configure o banco de dados de um dos formatos e depois o cliente de IA.
 
-### Banco de dados
+### Banco de dados local
 
 Na pasta do `compose.yaml`, suba o DynamoDB Local.
 
@@ -107,7 +118,54 @@ Na pasta do `compose.yaml`, suba o DynamoDB Local.
 docker compose up -d
 ```
 
-Ele roda na porta 8000, acessível só pela própria máquina, e volta a subir sempre que o Docker inicia.
+Ele roda na porta 8000, acessível só pela própria máquina, e volta a subir sempre que o Docker inicia. A tabela é
+criada no primeiro uso.
+
+### Banco de dados na AWS
+
+As credenciais vêm dos perfis da AWS CLI (`~/.aws/config`; no Windows, `%USERPROFILE%\.aws\config`). Os comandos
+abaixo usam um perfil com permissão de administrador, aqui chamado `admin`; troque pelo nome do seu. A região padrão é
+`us-east-2`.
+
+1. Crie o bucket do estado do Terraform. É feito uma vez só.
+
+   ```shell
+   cd infra/bootstrap
+   export AWS_PROFILE=admin            # PowerShell: $env:AWS_PROFILE = 'admin'
+   terraform init
+   terraform apply
+   ```
+
+2. Copie `infra/backend.hcl.example` para `infra/backend.hcl` e coloque nele o nome do bucket que o passo anterior
+   mostrou no output `bucket`.
+
+3. Crie a tabela e o papel IAM do servidor, que só tem acesso a essa tabela.
+
+   ```shell
+   cd ..
+   terraform init "-backend-config=backend.hcl"
+   terraform apply
+   ```
+
+4. Crie o perfil `applytrack-server` em `~/.aws/config`. Ele assume o papel do servidor a partir do seu perfil, com
+   o ARN do output `local_server_role_arn`.
+
+   ```ini
+   [profile applytrack-server]
+   role_arn = arn:aws:iam::<id-da-conta>:role/applytrack-local-server
+   source_profile = admin
+   region = us-east-2
+   ```
+
+   Confira com `aws dynamodb describe-table --table-name job-applications --profile applytrack-server`.
+
+5. No cliente de IA, acrescente `--spring.profiles.active=aws` depois do caminho do JAR, como nos exemplos abaixo.
+
+O servidor usa as credenciais do perfil de origem (`source_profile`). Se elas forem temporárias, como as do
+`aws login` ou do IAM Identity Center, renove-as quando expirarem.
+
+Para usar outra região, mude-a em `infra/versions.tf` e `infra/bootstrap/main.tf` (ou na variável `region`) e informe
+ao servidor com `--applytrack.dynamodb.region=<região>`. Para outro perfil, use `--applytrack.dynamodb.profile=<perfil>`.
 
 ### Cliente de IA
 
@@ -140,16 +198,22 @@ completo, inclusive o ícone da bandeja.
   "mcpServers": {
     "applytrack": {
       "command": "java",
-      "args": ["-jar", "C:\\caminho\\applytrack-mcp.jar"]
+      "args": ["-jar", "C:\caminho\applytrack-mcp.jar"]
     }
   }
 }
 ```
 
+No formato AWS, os `args` ficam `["-jar", "C:\caminho\applytrack-mcp.jar", "--spring.profiles.active=aws"]`.
+
 ##### Claude Code
 
 ```shell
+# Formato local
 claude mcp add applytrack --scope user -- java -jar /caminho/applytrack-mcp.jar
+
+# Formato AWS
+claude mcp add applytrack --scope user -- java -jar /caminho/applytrack-mcp.jar --spring.profiles.active=aws
 ```
 
 ## Tools
@@ -168,7 +232,11 @@ Datas no formato `AAAA-MM-DD`. A data da candidatura e a conclusão de uma etapa
 
 ## Dados
 
-Os dados ficam no volume Docker `applytrack-mcp_dynamodb-data` e o log em `~/.applytrack-mcp/applytrack-mcp.log`.
+O log fica em `~/.applytrack-mcp/applytrack-mcp.log`, nos dois formatos.
+
+### Local
+
+Os dados ficam no volume Docker `applytrack-mcp_dynamodb-data`.
 
 Backup
 
@@ -192,10 +260,20 @@ Remoção de todos os dados
 docker compose down -v
 ```
 
+### Na AWS
+
+A tabela tem recuperação para um ponto no tempo (últimos 35 dias) e proteção contra exclusão. Para restaurar, use
+`Restaurar para um ponto no tempo` no console do DynamoDB, que cria uma tabela nova com os dados daquele momento.
+
+Para apagar tudo, mude `deletion_protection_enabled` para `false` em `infra/dynamodb.tf` e rode `terraform apply` e
+depois `terraform destroy` na pasta `infra`. O bucket do estado fica, de propósito: apague-o pelo console se quiser.
+
 ## Problemas comuns
 
-- "Banco de dados indisponível": o Docker está fechado ou o contêiner parou. Rode `docker compose up -d` na pasta do
-  `compose.yaml`, sem reiniciar o servidor.
+- "Banco de dados indisponível" no formato AWS: as credenciais do perfil expiraram ou não foram configuradas. Renove o
+  login do perfil de origem (por exemplo, `aws login --profile admin`) e confira com o `describe-table` do passo 4.
+- "Banco de dados indisponível em http://localhost:8000": o Docker está fechado ou o contêiner parou. Rode
+  `docker compose up -d` na pasta do `compose.yaml`, sem reiniciar o servidor.
 - Tools não aparecem no Claude: confira o caminho do JAR e a versão do Java (`java -version`) e reinicie o cliente.
 - `dist/applytrack-mcp.jar` não atualiza depois do build: o Windows trava o arquivo enquanto o servidor roda. Feche o cliente e gere o
   JAR de novo.
@@ -215,6 +293,8 @@ Estrutura (arquitetura hexagonal)
 - `application`: casos de uso e porta do repositório
 - `adapter`: tools MCP (Spring AI) e DynamoDB (AWS SDK). As tools chamam o serviço direto, sem porta de entrada
 - `config`: beans do Spring
+
+Fora do código Java, `infra/` tem a infraestrutura da AWS em Terraform.
 
 ## Licença
 
