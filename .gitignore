@@ -36,3 +36,12 @@ build/
 
 ### JAR gerado pelo package ###
 /dist/
+
+### Terraform ###
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+crash.log
+infra/backend.hcl
