@@ -13,6 +13,8 @@ import software.amazon.awssdk.auth.credentials.ProfileCredentialsProvider;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
+import software.amazon.awssdk.profiles.ProfileFile;
+import software.amazon.awssdk.profiles.ProfileProperty;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
@@ -56,6 +58,19 @@ public class DynamoDbConfig {
                 .dynamoDbClient(client)
                 .build()
                 .table(properties.tableName(), TableSchema.fromBean(JobApplicationItem.class));
-        return new DynamoDbJobApplicationRepository(table, properties.createTable(), properties.endpoint());
+        return new DynamoDbJobApplicationRepository(table, properties.createTable(), properties.endpoint(),
+                loginProfile(properties.profile()));
+    }
+
+    /** Um perfil que assume um papel não tem login próprio: quem faz login é o perfil de origem. */
+    static String loginProfile(String profile) {
+        if (!hasText(profile)) {
+            return null;
+        }
+
+        return ProfileFile.defaultProfileFile()
+                .profile(profile)
+                .flatMap(found -> found.property(ProfileProperty.SOURCE_PROFILE))
+                .orElse(profile);
     }
 }

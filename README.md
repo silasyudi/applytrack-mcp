@@ -270,8 +270,9 @@ depois `terraform destroy` na pasta `infra`. O bucket do estado fica, de propós
 
 ## Problemas comuns
 
-- "Banco de dados indisponível" no formato AWS: as credenciais do perfil expiraram ou não foram configuradas. Renove o
-  login do perfil de origem (por exemplo, `aws login --profile admin`) e confira com o `describe-table` do passo 4.
+- "Banco de dados da AWS indisponível": o login da AWS expirou ou as credenciais não foram configuradas. Renove o login
+  do perfil que a mensagem indica (por exemplo, `aws login --profile admin`), sem reiniciar o servidor. Se continuar,
+  confira a conexão com a internet e o `describe-table` do passo 4.
 - "Banco de dados indisponível em http://localhost:8000": o Docker está fechado ou o contêiner parou. Rode
   `docker compose up -d` na pasta do `compose.yaml`, sem reiniciar o servidor.
 - Tools não aparecem no Claude: confira o caminho do JAR e a versão do Java (`java -version`) e reinicie o cliente.

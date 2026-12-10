@@ -69,7 +69,7 @@ class DynamoDbJobApplicationRepositoryIT {
         table = DynamoDbEnhancedClient.builder().dynamoDbClient(client).build()
                 .table("test-" + UUID.randomUUID(), TableSchema.fromBean(JobApplicationItem.class));
         table.createTable();
-        repository = new DynamoDbJobApplicationRepository(table, false, DynamoDbLocalContainer.endpoint());
+        repository = new DynamoDbJobApplicationRepository(table, false, DynamoDbLocalContainer.endpoint(), null);
     }
 
     @AfterEach
@@ -280,7 +280,7 @@ class DynamoDbJobApplicationRepositoryIT {
         void createsTheMissingTableOnFirstUse() {
             var missing = DynamoDbEnhancedClient.builder().dynamoDbClient(client).build()
                     .table("test-" + UUID.randomUUID(), TableSchema.fromBean(JobApplicationItem.class));
-            var creating = new DynamoDbJobApplicationRepository(missing, true, DynamoDbLocalContainer.endpoint());
+            var creating = new DynamoDbJobApplicationRepository(missing, true, DynamoDbLocalContainer.endpoint(), null);
 
             creating.save(acme);
 
@@ -291,7 +291,7 @@ class DynamoDbJobApplicationRepositoryIT {
         @Test
         void usesTheTableThatAlreadyExists() {
             repository.save(acme);
-            var creating = new DynamoDbJobApplicationRepository(table, true, DynamoDbLocalContainer.endpoint());
+            var creating = new DynamoDbJobApplicationRepository(table, true, DynamoDbLocalContainer.endpoint(), null);
 
             assertThat(creating.findAll()).containsExactly(acme);
         }
@@ -323,7 +323,7 @@ class DynamoDbJobApplicationRepositoryIT {
 
         @Test
         void everyOperationExplainsHowToStartTheLocalDatabase() {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, CLOSED);
+            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, CLOSED, null);
 
             assertUnavailable(() -> unavailable.save(acme), LOCAL_HINT);
             assertUnavailable(() -> unavailable.findById("id-1"), LOCAL_HINT);
@@ -333,7 +333,7 @@ class DynamoDbJobApplicationRepositoryIT {
 
         @Test
         void creatingTheTableAlsoExplains() {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), true, CLOSED);
+            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), true, CLOSED, null);
 
             assertUnavailable(unavailable::findAll, LOCAL_HINT);
         }
@@ -343,9 +343,20 @@ class DynamoDbJobApplicationRepositoryIT {
         @NullSource
         @ValueSource(strings = {"", "   "})
         void withoutEndpointDoesNotMentionDocker(String endpoint) {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, endpoint);
+            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, endpoint, null);
 
-            assertUnavailable(unavailable::findAll, "Banco de dados indisponível. Tente novamente em instantes");
+            assertUnavailable(unavailable::findAll, "Banco de dados da AWS indisponível. O login da AWS pode ter "
+                    + "expirado: renove as credenciais e tente de novo, sem reiniciar o servidor. Se continuar, confira a "
+                    + "conexão com a internet");
+        }
+
+        @Test
+        void withProfileExplainsHowToRenewTheLogin() {
+            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, null, "admin");
+
+            assertUnavailable(unavailable::findAll, "Banco de dados da AWS indisponível. O login da AWS pode ter "
+                    + "expirado: renove o login do perfil admin (por exemplo, aws login --profile admin) e tente de "
+                    + "novo, sem reiniciar o servidor. Se continuar, confira a conexão com a internet");
         }
 
         private DynamoDbTable<JobApplicationItem> closedTable() {

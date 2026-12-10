@@ -23,16 +23,27 @@ public class DynamoDbJobApplicationRepository implements JobApplicationRepositor
     private boolean tableReady;
 
     /**
-     * @param createTable cria a tabela se ela não existir
-     * @param endpoint    DynamoDB Local; nulo ou em branco é o DynamoDB da AWS
+     * @param createTable  cria a tabela se ela não existir
+     * @param endpoint     DynamoDB Local; nulo ou em branco é o DynamoDB da AWS
+     * @param loginProfile perfil da AWS CLI em que o usuário faz login; nulo se as credenciais vêm do ambiente
      */
-    public DynamoDbJobApplicationRepository(DynamoDbTable<JobApplicationItem> table, boolean createTable, String endpoint) {
+    public DynamoDbJobApplicationRepository(DynamoDbTable<JobApplicationItem> table, boolean createTable,
+                                            String endpoint, String loginProfile) {
         this.table = table;
         this.tableReady = !createTable;
         this.unavailableMessage = endpoint == null || endpoint.isBlank()
-                ? "Banco de dados indisponível. Tente novamente em instantes"
+                ? awsUnavailableMessage(loginProfile)
                 : ("Banco de dados indisponível em %s. Confira se o Docker está aberto e se o contêiner do DynamoDB "
                         + "está rodando (docker compose up -d na pasta do compose.yaml)").formatted(endpoint);
+    }
+
+    // O login expirado é a causa mais comum, e o SDK o informa com a mesma exceção da falta de conexão
+    private static String awsUnavailableMessage(String loginProfile) {
+        var renewal = loginProfile == null
+                ? "renove as credenciais"
+                : "renove o login do perfil %1$s (por exemplo, aws login --profile %1$s)".formatted(loginProfile);
+        return "Banco de dados da AWS indisponível. O login da AWS pode ter expirado: " + renewal
+                + " e tente de novo, sem reiniciar o servidor. Se continuar, confira a conexão com a internet";
     }
 
     @Override
