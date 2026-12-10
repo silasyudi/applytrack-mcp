@@ -1,78 +1,65 @@
 package silas.yudi.applytrackmcp.config;
 
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullSource;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.context.ConfigDataApplicationContextInitializer;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.AwsDynamoDb;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.DynamoDbEnvironment;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.LocalDynamoDb;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.net.URI;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/**
+ * Usa os application*.yaml de verdade: confere a escolha do banco e os valores que chegam a ele.
+ */
 class DynamoDbConfigTest {
 
-    // O perfil aparece na mensagem de login expirado: precisa ser aquele em que o usuário faz login
+    private final ApplicationContextRunner context = new ApplicationContextRunner()
+            .withInitializer(new ConfigDataApplicationContextInitializer())
+            // Nunca os arquivos de verdade da máquina (~/.aws)
+            .withSystemProperties("aws.configFile=target/no-aws-config", "aws.sharedCredentialsFile=target/no-aws-credentials")
+            .withUserConfiguration(DynamoDbConfig.class);
+
     @Nested
-    class LoginProfile {
+    class WithoutProfile {
 
-        private static final String CONFIG_FILE = "aws.configFile";
-        private static final String CREDENTIALS_FILE = "aws.sharedCredentialsFile";
-
-        private String previousConfigFile;
-        private String previousCredentialsFile;
-
-        // Nunca os arquivos de verdade da máquina (~/.aws)
-        @BeforeEach
-        void useTemporaryAwsFiles(@TempDir Path directory) throws IOException {
-            var config = Files.writeString(directory.resolve("config"), """
-                    [profile admin]
-                    region = us-east-2
-
-                    [profile server]
-                    role_arn = arn:aws:iam::123456789012:role/server
-                    source_profile = admin
-                    """);
-            var credentials = Files.createFile(directory.resolve("credentials"));
-
-            previousConfigFile = System.setProperty(CONFIG_FILE, config.toString());
-            previousCredentialsFile = System.setProperty(CREDENTIALS_FILE, credentials.toString());
+        @Test
+        void usesTheLocalDatabase() {
+            context.run(started -> {
+                assertThat(started.getBean(DynamoDbEnvironment.class)).isExactlyInstanceOf(LocalDynamoDb.class);
+                assertThat(started.getBean(DynamoDbClient.class).serviceClientConfiguration().endpointOverride())
+                        .contains(URI.create("http://localhost:8000"));
+            });
         }
+    }
 
-        @AfterEach
-        void restoreAwsFiles() {
-            restore(CONFIG_FILE, previousConfigFile);
-            restore(CREDENTIALS_FILE, previousCredentialsFile);
+    @Nested
+    class AwsProfile {
+
+        @Test
+        void usesTheAwsDatabase() {
+            context.withPropertyValues("spring.profiles.active=aws").run(started -> {
+                assertThat(started.getBean(DynamoDbEnvironment.class)).isExactlyInstanceOf(AwsDynamoDb.class);
+
+                var client = started.getBean(DynamoDbClient.class).serviceClientConfiguration();
+                assertThat(client.region()).isEqualTo(Region.US_EAST_2);
+                assertThat(client.endpointOverride()).isEmpty();
+            });
         }
 
         @Test
-        void profileThatAssumesARoleUsesTheSourceProfile() {
-            assertThat(DynamoDbConfig.loginProfile("server")).isEqualTo("admin");
-        }
-
-        @Test
-        void profileWithoutSourceProfileUsesItself() {
-            assertThat(DynamoDbConfig.loginProfile("admin")).isEqualTo("admin");
-        }
-
-        @ParameterizedTest
-        @NullSource
-        @ValueSource(strings = {"", "   "})
-        void withoutProfileThereIsNoLoginProfile(String profile) {
-            assertThat(DynamoDbConfig.loginProfile(profile)).isNull();
-        }
-
-        private static void restore(String property, String previous) {
-            if (previous == null) {
-                System.clearProperty(property);
-            } else {
-                System.setProperty(property, previous);
-            }
+        void usesTheServerCredentialsProfile() {
+            context.withPropertyValues("spring.profiles.active=aws").run(started ->
+                    assertThat(started.getBean(DynamoDbEnvironment.class).unavailableMessage())
+                            .isEqualTo("Banco de dados da AWS indisponível. O login da AWS pode ter expirado: renove o "
+                                    + "login do perfil applytrack-server (por exemplo, aws login --profile "
+                                    + "applytrack-server) e tente de novo, sem reiniciar o servidor. Se continuar, "
+                                    + "confira a conexão com a internet"));
         }
     }
 }

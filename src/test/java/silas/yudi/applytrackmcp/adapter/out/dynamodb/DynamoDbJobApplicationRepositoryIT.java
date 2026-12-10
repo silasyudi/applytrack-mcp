@@ -5,9 +5,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import silas.yudi.applytrackmcp.application.port.out.StorageUnavailableException;
 import silas.yudi.applytrackmcp.domain.model.ApplicationProcess;
 import silas.yudi.applytrackmcp.domain.model.Importance;
@@ -18,16 +15,12 @@ import silas.yudi.applytrackmcp.domain.model.Situation;
 import silas.yudi.applytrackmcp.domain.model.StepState;
 import silas.yudi.applytrackmcp.domain.model.WorkModel;
 import silas.yudi.applytrackmcp.support.DynamoDbLocalContainer;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
-import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 
-import java.net.URI;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -54,6 +47,9 @@ class DynamoDbJobApplicationRepositoryIT {
                     .build(),
             ApplicationProcess.start("WhatsApp", LocalDate.of(2026, 11, 20)));
 
+    private final DynamoDbEnvironment environment =
+            new LocalDynamoDb(new LocalProperties(DynamoDbLocalContainer.endpoint()));
+
     private DynamoDbClient client;
     private DynamoDbTable<JobApplicationItem> table;
     private DynamoDbJobApplicationRepository repository;
@@ -61,15 +57,11 @@ class DynamoDbJobApplicationRepositoryIT {
     // Uma tabela nova por teste: cada um começa vazio
     @BeforeEach
     void createTable() {
-        client = DynamoDbClient.builder()
-                .endpointOverride(URI.create(DynamoDbLocalContainer.endpoint()))
-                .region(Region.US_EAST_1)
-                .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("local", "local")))
-                .build();
+        client = environment.createClient();
         table = DynamoDbEnhancedClient.builder().dynamoDbClient(client).build()
                 .table("test-" + UUID.randomUUID(), TableSchema.fromBean(JobApplicationItem.class));
         table.createTable();
-        repository = new DynamoDbJobApplicationRepository(table, false, DynamoDbLocalContainer.endpoint(), null);
+        repository = new DynamoDbJobApplicationRepository(table, environment);
     }
 
     @AfterEach
@@ -280,7 +272,7 @@ class DynamoDbJobApplicationRepositoryIT {
         void createsTheMissingTableOnFirstUse() {
             var missing = DynamoDbEnhancedClient.builder().dynamoDbClient(client).build()
                     .table("test-" + UUID.randomUUID(), TableSchema.fromBean(JobApplicationItem.class));
-            var creating = new DynamoDbJobApplicationRepository(missing, true, DynamoDbLocalContainer.endpoint(), null);
+            var creating = new DynamoDbJobApplicationRepository(missing, environment);
 
             creating.save(acme);
 
@@ -291,7 +283,7 @@ class DynamoDbJobApplicationRepositoryIT {
         @Test
         void usesTheTableThatAlreadyExists() {
             repository.save(acme);
-            var creating = new DynamoDbJobApplicationRepository(table, true, DynamoDbLocalContainer.endpoint(), null);
+            var creating = new DynamoDbJobApplicationRepository(table, environment);
 
             assertThat(creating.findAll()).containsExactly(acme);
         }
@@ -301,19 +293,21 @@ class DynamoDbJobApplicationRepositoryIT {
     @Nested
     class UnavailableDatabase {
 
-        private static final String CLOSED = "http://localhost:1";
-        private static final String LOCAL_HINT = "Banco de dados indisponível em http://localhost:1. Confira se o Docker "
+        private static final String MESSAGE = "Banco de dados indisponível em http://localhost:1. Confira se o Docker "
                 + "está aberto e se o contêiner do DynamoDB está rodando (docker compose up -d na pasta do compose.yaml)";
 
+        private final DynamoDbEnvironment closed = new LocalDynamoDb(new LocalProperties("http://localhost:1"));
+
         private DynamoDbClient closedClient;
+        private DynamoDbJobApplicationRepository unavailable;
 
         @BeforeEach
         void connectToClosedPort() {
-            closedClient = DynamoDbClient.builder()
-                    .endpointOverride(URI.create(CLOSED))
-                    .region(Region.US_EAST_1)
-                    .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create("local", "local")))
-                    .build();
+            closedClient = closed.createClient();
+            unavailable = new DynamoDbJobApplicationRepository(
+                    DynamoDbEnhancedClient.builder().dynamoDbClient(closedClient).build()
+                            .table("job-applications", TableSchema.fromBean(JobApplicationItem.class)),
+                    closed);
         }
 
         @AfterEach
@@ -322,52 +316,17 @@ class DynamoDbJobApplicationRepositoryIT {
         }
 
         @Test
-        void everyOperationExplainsHowToStartTheLocalDatabase() {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, CLOSED, null);
-
-            assertUnavailable(() -> unavailable.save(acme), LOCAL_HINT);
-            assertUnavailable(() -> unavailable.findById("id-1"), LOCAL_HINT);
-            assertUnavailable(unavailable::findAll, LOCAL_HINT);
-            assertUnavailable(() -> unavailable.deleteById("id-1"), LOCAL_HINT);
+        void everyOperationExplainsWhatToDo() {
+            assertUnavailable(() -> unavailable.save(acme));
+            assertUnavailable(() -> unavailable.findById("id-1"));
+            assertUnavailable(unavailable::findAll);
+            assertUnavailable(() -> unavailable.deleteById("id-1"));
         }
 
-        @Test
-        void creatingTheTableAlsoExplains() {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), true, CLOSED, null);
-
-            assertUnavailable(unavailable::findAll, LOCAL_HINT);
-        }
-
-        // Sem endpoint é o DynamoDB da AWS: Docker não faz sentido
-        @ParameterizedTest
-        @NullSource
-        @ValueSource(strings = {"", "   "})
-        void withoutEndpointDoesNotMentionDocker(String endpoint) {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, endpoint, null);
-
-            assertUnavailable(unavailable::findAll, "Banco de dados da AWS indisponível. O login da AWS pode ter "
-                    + "expirado: renove as credenciais e tente de novo, sem reiniciar o servidor. Se continuar, confira a "
-                    + "conexão com a internet");
-        }
-
-        @Test
-        void withProfileExplainsHowToRenewTheLogin() {
-            var unavailable = new DynamoDbJobApplicationRepository(closedTable(), false, null, "admin");
-
-            assertUnavailable(unavailable::findAll, "Banco de dados da AWS indisponível. O login da AWS pode ter "
-                    + "expirado: renove o login do perfil admin (por exemplo, aws login --profile admin) e tente de "
-                    + "novo, sem reiniciar o servidor. Se continuar, confira a conexão com a internet");
-        }
-
-        private DynamoDbTable<JobApplicationItem> closedTable() {
-            return DynamoDbEnhancedClient.builder().dynamoDbClient(closedClient).build()
-                    .table("job-applications", TableSchema.fromBean(JobApplicationItem.class));
-        }
-
-        private static void assertUnavailable(ThrowingCallable operation, String message) {
+        private static void assertUnavailable(ThrowingCallable operation) {
             assertThatExceptionOfType(StorageUnavailableException.class)
                     .isThrownBy(operation)
-                    .withMessage(message);
+                    .withMessage(MESSAGE);
         }
     }
 }
