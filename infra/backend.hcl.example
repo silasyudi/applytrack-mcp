@@ -1,0 +1,2 @@
+# Copiar para backend.hcl com o output "bucket" de bootstrap/
+bucket = "applytrack-mcp-tfstate-<id-da-conta>"

@@ -10,7 +10,7 @@
     </parent>
     <groupId>silas.yudi</groupId>
     <artifactId>applytrack-mcp</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <name>applytrack-mcp</name>
     <description>MCP server to track job applications by chatting with an AI assistant</description>
     <url>https://github.com/silasyudi/applytrack-mcp</url>
@@ -65,6 +65,21 @@
         <dependency>
             <groupId>software.amazon.awssdk</groupId>
             <artifactId>dynamodb-enhanced</artifactId>
+        </dependency>
+
+        <!--
+            Credenciais de perfis da AWS CLI, carregadas pelo SDK por reflexão: sts para perfis que assumem um papel
+            (role_arn), signin para perfis do aws login (login_session).
+        -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>sts</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>signin</artifactId>
+            <scope>runtime</scope>
         </dependency>
 
         <dependency>

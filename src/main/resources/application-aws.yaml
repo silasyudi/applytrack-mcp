@@ -1,0 +1,6 @@
+# DynamoDB da AWS, com a tabela criada pelo Terraform (infra/) e as credenciais do perfil da AWS CLI.
+# Ativar com --spring.profiles.active=aws
+applytrack:
+  dynamodb:
+    region: us-east-2
+    profile: applytrack-server

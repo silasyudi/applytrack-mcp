@@ -4,48 +4,56 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.AwsDynamoDb;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.AwsProperties;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.DynamoDbEnvironment;
 import silas.yudi.applytrackmcp.adapter.out.dynamodb.DynamoDbJobApplicationRepository;
 import silas.yudi.applytrackmcp.adapter.out.dynamodb.JobApplicationItem;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.LocalDynamoDb;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.LocalProperties;
 import silas.yudi.applytrackmcp.application.port.out.JobApplicationRepository;
-import silas.yudi.applytrackmcp.config.DynamoDbConfig.DynamoDbProperties;
-import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
-import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import silas.yudi.applytrackmcp.config.DynamoDbConfig.TableProperties;
 import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
 import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
-import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
-import java.net.URI;
-
+/**
+ * Escolhe o banco pelo perfil do Spring: o da AWS com o perfil aws, o local sem ele.
+ */
 @Configuration
-@EnableConfigurationProperties(DynamoDbProperties.class)
+@EnableConfigurationProperties({TableProperties.class, LocalProperties.class, AwsProperties.class})
 public class DynamoDbConfig {
 
-    /** Sem endpoint, o SDK usa o DynamoDB da AWS e as credenciais do ambiente. */
+    /** O que vale para os dois bancos. */
     @ConfigurationProperties("applytrack.dynamodb")
-    public record DynamoDbProperties(String endpoint, String region, String tableName, boolean createTable) {
+    public record TableProperties(String tableName) {
     }
 
     @Bean
-    DynamoDbClient dynamoDbClient(DynamoDbProperties properties) {
-        var builder = DynamoDbClient.builder().region(Region.of(properties.region()));
-
-        if (properties.endpoint() != null && !properties.endpoint().isBlank()) {
-            // O DynamoDB Local exige credenciais, mas aceita qualquer valor
-            builder.endpointOverride(URI.create(properties.endpoint()))
-                    .credentialsProvider(StaticCredentialsProvider.create(
-                            AwsBasicCredentials.create("local", "local")));
-        }
-
-        return builder.build();
+    @Profile("!aws")
+    DynamoDbEnvironment localDynamoDb(LocalProperties properties) {
+        return new LocalDynamoDb(properties);
     }
 
     @Bean
-    JobApplicationRepository jobApplicationRepository(DynamoDbClient client, DynamoDbProperties properties) {
+    @Profile("aws")
+    DynamoDbEnvironment awsDynamoDb(AwsProperties properties) {
+        return new AwsDynamoDb(properties);
+    }
+
+    @Bean
+    DynamoDbClient dynamoDbClient(DynamoDbEnvironment environment) {
+        return environment.createClient();
+    }
+
+    @Bean
+    JobApplicationRepository jobApplicationRepository(DynamoDbClient client, DynamoDbEnvironment environment,
+                                                      TableProperties properties) {
         var table = DynamoDbEnhancedClient.builder()
                 .dynamoDbClient(client)
                 .build()
                 .table(properties.tableName(), TableSchema.fromBean(JobApplicationItem.class));
-        return new DynamoDbJobApplicationRepository(table, properties.createTable(), properties.endpoint());
+        return new DynamoDbJobApplicationRepository(table, environment);
     }
 }
