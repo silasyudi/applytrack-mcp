@@ -1,5 +1,10 @@
 # applytrack-mcp
 
+[![CI](https://github.com/silasyudi/applytrack-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/silasyudi/applytrack-mcp/actions/workflows/ci.yml)
+[![Coverage](https://codecov.io/gh/silasyudi/applytrack-mcp/graph/badge.svg)](https://codecov.io/gh/silasyudi/applytrack-mcp)
+[![Release](https://img.shields.io/github/v/release/silasyudi/applytrack-mcp)](https://github.com/silasyudi/applytrack-mcp/releases/latest)
+[![License](https://img.shields.io/github/license/silasyudi/applytrack-mcp)](LICENSE)
+
 MCP server to track job applications by chatting with an AI assistant such as Claude. Tool descriptions and messages are in Brazilian Portuguese.
 
 Servidor MCP para registrar e acompanhar candidaturas a vagas de emprego conversando com uma IA, como o
@@ -286,7 +291,9 @@ depois `terraform destroy` na pasta `infra`. O bucket do estado fica, de propós
 ./mvnw verify   # testes unitários e de integração, com Docker
 ```
 
-Os testes de integração usam um DynamoDB Local próprio (Testcontainers) e chamam o JAR por stdio.
+Os testes de integração usam um DynamoDB Local próprio (Testcontainers) e chamam o JAR por stdio. O `verify`
+também gera o relatório de cobertura em `target/site/jacoco/index.html`. O GitHub Actions roda o mesmo comando a cada
+PR e a cada push na `main`.
 
 Estrutura (arquitetura hexagonal)
 

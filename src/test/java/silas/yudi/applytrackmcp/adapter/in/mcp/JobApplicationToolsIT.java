@@ -99,7 +99,8 @@ class JobApplicationToolsIT {
     private void startServer(String endpoint) {
         var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var parameters = ServerParameters.builder(java)
-                .args("-jar", System.getProperty("app.jar"), "--logging.file.name=target/mcp-server-it.log",
+                .args(System.getProperty("app.agent"), "-jar", System.getProperty("app.jar"),
+                        "--logging.file.name=target/mcp-server-it.log",
                         "--applytrack.dynamodb.endpoint=" + endpoint,
                         "--applytrack.dynamodb.table-name=" + tableName)
                 .build();

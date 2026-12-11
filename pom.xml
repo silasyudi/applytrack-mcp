@@ -36,6 +36,7 @@
         <java.version>25</java.version>
         <spring-ai.version>2.1.0</spring-ai.version>
         <aws-sdk.version>2.59.9</aws-sdk.version>
+        <jacoco.version>0.8.16</jacoco.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -141,6 +142,30 @@
                     </execution>
                 </executions>
             </plugin>
+            <!--
+                Uma cobertura só, dos testes unitários e de integração: os dois usam o mesmo agente e gravam no mesmo
+                arquivo. O relatório sai em target/site/jacoco.
+            -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>${jacoco.version}</version>
+                <executions>
+                    <execution>
+                        <id>prepare-agent</id>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
             <!-- Roda os testes *IT em "mvnw verify", contra o JAR empacotado -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -148,6 +173,8 @@
                 <configuration>
                     <systemPropertyVariables>
                         <app.jar>${project.build.directory}/${project.build.finalName}.jar</app.jar>
+                        <!-- O JAR roda em outro processo: sem o agente, ficaria fora da cobertura -->
+                        <app.agent>${argLine}</app.agent>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
