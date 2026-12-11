@@ -10,11 +10,19 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
 import io.modelcontextprotocol.spec.McpSchema.Tool;
-import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.JobApplicationItem;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.LocalDynamoDb;
+import silas.yudi.applytrackmcp.adapter.out.dynamodb.LocalProperties;
 import silas.yudi.applytrackmcp.support.DynamoDbLocalContainer;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbEnhancedClient;
+import software.amazon.awssdk.enhanced.dynamodb.DynamoDbTable;
+import software.amazon.awssdk.enhanced.dynamodb.TableSchema;
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -86,34 +94,56 @@ class JobApplicationToolsIT {
     // Calculados pelo servidor a partir de BETA
     private static final String BETA_STATUS = "Aguardando feedback de Entrevista técnica (prometido até 2026-12-01)";
 
-    // Uma tabela nova por teste: cada um começa sem candidaturas
-    private final String tableName = "test-" + UUID.randomUUID();
+    private static final String TABLE_NAME = "test-" + UUID.randomUUID();
 
-    private McpSyncClient client;
+    private static DynamoDbClient database;
+    private static DynamoDbTable<JobApplicationItem> table;
+    private static McpSyncClient client;
 
-    @BeforeEach
-    void startServer() {
-        startServer(DynamoDbLocalContainer.endpoint());
+    // Subir o JAR leva segundos: um servidor serve a todos os testes
+    @BeforeAll
+    static void createTableAndStartServer() {
+        database = new LocalDynamoDb(new LocalProperties(DynamoDbLocalContainer.endpoint())).createClient();
+        table = DynamoDbEnhancedClient.builder().dynamoDbClient(database).build()
+                .table(TABLE_NAME, TableSchema.fromBean(JobApplicationItem.class));
+        table.createTable();
+        startServer();
     }
 
-    private void startServer(String endpoint) {
+    // Cada teste começa sem candidaturas. Direto no banco: um bug na tool de exclusão não atinge os outros testes
+    @BeforeEach
+    void emptyTable() {
+        table.scan().items().forEach(table::deleteItem);
+    }
+
+    @AfterAll
+    static void stopServerAndCloseDatabase() {
+        stopServer();
+        database.close();
+    }
+
+    private static void startServer() {
+        client = connect(DynamoDbLocalContainer.endpoint());
+    }
+
+    private static void stopServer() {
+        client.closeGracefully();
+    }
+
+    private static McpSyncClient connect(String endpoint) {
         var java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var parameters = ServerParameters.builder(java)
                 .args(System.getProperty("app.agent"), "-jar", System.getProperty("app.jar"),
                         "--logging.file.name=target/mcp-server-it.log",
                         "--applytrack.dynamodb.endpoint=" + endpoint,
-                        "--applytrack.dynamodb.table-name=" + tableName)
+                        "--applytrack.dynamodb.table-name=" + TABLE_NAME)
                 .build();
-        client = McpClient.sync(new StdioClientTransport(parameters, McpJsonDefaults.getMapper()))
+        var connected = McpClient.sync(new StdioClientTransport(parameters, McpJsonDefaults.getMapper()))
                 .requestTimeout(Duration.ofSeconds(30))
                 .initializationTimeout(Duration.ofSeconds(30))
                 .build();
-        client.initialize();
-    }
-
-    @AfterEach
-    void stopServer() {
-        client.closeGracefully();
+        connected.initialize();
+        return connected;
     }
 
     @Nested
@@ -167,10 +197,9 @@ class JobApplicationToolsIT {
 
         @Test
         void startsWithoutTheDatabaseAndExplainsHowToStartIt() {
-            stopServer();
-            startServer("http://localhost:1");
-
-            var result = call(SEARCH, Map.of());
+            var unavailable = connect("http://localhost:1");
+            var result = unavailable.callTool(new CallToolRequest(SEARCH, Map.of()));
+            unavailable.closeGracefully();
 
             assertThat(result.isError()).isTrue();
             // A primeira linha orienta; o Spring AI acrescenta a causa técnica na seguinte
